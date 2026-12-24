@@ -1,9 +1,17 @@
 import 'package:audioplayers/audioplayers.dart';
 
-/// Low-latency weapon, hit, ping, and revive sound effects backed by bundled WAV assets.
+/// Multi-channel weapon, reload, hit, and UI sound effects backed by real CC0 44.1kHz WAVs.
+/// Uses a 3-voice round-robin pool for overlapping gunshots and a dedicated MediaPlayer
+/// channel for longer reload audio so tails never truncate each other.
 class SoundFxService {
-  final AudioPlayer _shotPlayer = AudioPlayer();
+  final List<AudioPlayer> _shotPool = [
+    AudioPlayer(),
+    AudioPlayer(),
+    AudioPlayer(),
+  ];
+  final AudioPlayer _reloadPlayer = AudioPlayer();
   final AudioPlayer _sfxPlayer = AudioPlayer();
+  int _shotIdx = 0;
   bool _muted = false;
   bool _initialized = false;
 
@@ -15,12 +23,16 @@ class SoundFxService {
     if (_initialized) return;
     _initialized = true;
     try {
-      await _shotPlayer.setReleaseMode(ReleaseMode.stop);
+      for (final p in _shotPool) {
+        await p.setReleaseMode(ReleaseMode.stop);
+        await p.setPlayerMode(PlayerMode.lowLatency);
+      }
+      await _reloadPlayer.setReleaseMode(ReleaseMode.stop);
+      await _reloadPlayer.setPlayerMode(PlayerMode.mediaPlayer);
       await _sfxPlayer.setReleaseMode(ReleaseMode.stop);
-      await _shotPlayer.setPlayerMode(PlayerMode.lowLatency);
       await _sfxPlayer.setPlayerMode(PlayerMode.lowLatency);
     } catch (_) {
-      // Safe fallback in environments without audio hardware (e.g. tests).
+      // Safe fallback in headless environments / widget tests.
     }
   }
 
@@ -41,22 +53,27 @@ class SoundFxService {
       'sg_pump' => 'audio/shot_shotgun.wav',
       _ => 'audio/shot_ar.wav',
     };
-    return _play(_shotPlayer, file, volume: 0.9);
+    final player = _shotPool[_shotIdx];
+    _shotIdx = (_shotIdx + 1) % _shotPool.length;
+    return _play(player, file, volume: 0.92);
   }
 
-  Future<void> playReload() => _play(_sfxPlayer, 'audio/reload.wav', volume: 0.85);
-  Future<void> playEmpty() => _play(_sfxPlayer, 'audio/empty.wav', volume: 0.75);
+  Future<void> playReload() => _play(_reloadPlayer, 'audio/reload.wav', volume: 0.9);
+  Future<void> playEmpty() => _play(_sfxPlayer, 'audio/empty.wav', volume: 0.78);
   Future<void> playHit({required bool isHeadshot}) => _play(
         _sfxPlayer,
         isHeadshot ? 'audio/headshot.wav' : 'audio/hit.wav',
         volume: isHeadshot ? 1.0 : 0.85,
       );
-  Future<void> playPing() => _play(_sfxPlayer, 'audio/ping.wav', volume: 0.7);
+  Future<void> playPing() => _play(_sfxPlayer, 'audio/ping.wav', volume: 0.72);
   Future<void> playReviveDone() => _play(_sfxPlayer, 'audio/revive_done.wav', volume: 0.9);
 
   Future<void> dispose() async {
     try {
-      await _shotPlayer.dispose();
+      for (final p in _shotPool) {
+        await p.dispose();
+      }
+      await _reloadPlayer.dispose();
       await _sfxPlayer.dispose();
     } catch (_) {}
   }

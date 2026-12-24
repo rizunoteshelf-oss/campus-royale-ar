@@ -7,8 +7,9 @@ import '../core/game_engine.dart';
 import '../core/geo_math.dart';
 import '../core/models.dart';
 
-/// Swappable tactical map radar backed by $0 OpenStreetMap / CartoDB Dark Matter tiles.
-class TacticalMapView extends StatelessWidget {
+/// Tactical map radar backed by $0 OpenStreetMap tiles with a dark radar filter.
+/// Automatically re-centers once GPS locks on the player's real campus location.
+class TacticalMapView extends StatefulWidget {
   const TacticalMapView({
     super.key,
     required this.engine,
@@ -20,7 +21,31 @@ class TacticalMapView extends StatelessWidget {
   final bool isMiniMap;
   final VoidCallback? onTap;
 
+  @override
+  State<TacticalMapView> createState() => _TacticalMapViewState();
+}
+
+class _TacticalMapViewState extends State<TacticalMapView> {
+  final MapController _mapCtrl = MapController();
+  GeoCoord? _lastCentered;
+
   LatLng _toLatLng(GeoCoord c) => LatLng(c.lat, c.lng);
+
+  @override
+  void didUpdateWidget(covariant TacticalMapView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final pos = widget.engine.localPlayer.position;
+    final prev = _lastCentered;
+    final movedM = prev == null ? double.infinity : GeoMath.haversineMeters(prev, pos);
+    // Keep mini-map locked on player; in full map re-center only on large GPS jumps (> 40m).
+    final threshold = widget.isMiniMap ? 4.0 : 40.0;
+    if (movedM > threshold) {
+      _lastCentered = pos;
+      try {
+        _mapCtrl.move(_toLatLng(pos), _mapCtrl.camera.zoom);
+      } catch (_) {}
+    }
+  }
 
   List<LatLng> _headingCone(PlayerState p) {
     final pts = <LatLng>[_toLatLng(p.position)];
@@ -35,10 +60,14 @@ class TacticalMapView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final engine = widget.engine;
+    final isMiniMap = widget.isMiniMap;
     final self = engine.localPlayer;
     final zone = engine.zone;
+    _lastCentered ??= self.position;
 
     final map = FlutterMap(
+      mapController: _mapCtrl,
       options: MapOptions(
         initialCenter: _toLatLng(self.position),
         initialZoom: isMiniMap ? 16.4 : 17.0,
@@ -201,7 +230,7 @@ class TacticalMapView extends StatelessWidget {
       ],
     );
 
-    if (onTap == null) return map;
-    return GestureDetector(onTap: onTap, child: map);
+    if (widget.onTap == null) return map;
+    return GestureDetector(onTap: widget.onTap, child: map);
   }
 }

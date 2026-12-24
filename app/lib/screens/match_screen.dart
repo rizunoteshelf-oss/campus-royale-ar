@@ -59,6 +59,7 @@ class _MatchScreenState extends State<MatchScreen> {
   double _manualHeading = 0.0;
   int _mapRefreshCounter = 0;
   double _swayPhase = 0.0;
+  Timer? _autoFireTimer;
   final ValueNotifier<int> _mapTick = ValueNotifier<int>(0);
 
   @override
@@ -198,7 +199,12 @@ class _MatchScreenState extends State<MatchScreen> {
     _gameLoop = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!mounted) return;
       _engine.tick(dt);
-      _engine.tryPickupNearbyLoot();
+      final pickedLoot = _engine.tryPickupNearbyLoot();
+      if (pickedLoot != null) {
+        HapticFeedback.mediumImpact();
+        unawaited(_sfx.playPing());
+        _showToast('LOOTED ${pickedLoot.label}');
+      }
       if (_isHoldingRevive) {
         final nearby = _findKnockedAllyInRange();
         if (nearby != null) {
@@ -259,17 +265,25 @@ class _MatchScreenState extends State<MatchScreen> {
     if (now.difference(_lastShotAt).inMilliseconds < minInterval) return;
     _lastShotAt = now;
 
+    final wasReloading = _engine.isReloading;
     final visionTarget = PersonDetectorService.crosshairTarget(_detectedPersons);
     final outcome = _engine.fireLocalWeapon(visionTarget: visionTarget);
     if (!outcome.fired) {
       HapticFeedback.lightImpact();
-      unawaited(_sfx.playEmpty());
+      if (!wasReloading && _engine.isReloading) {
+        unawaited(_sfx.playReload());
+      } else {
+        unawaited(_sfx.playEmpty());
+      }
       if (outcome.blockedReason != null) _showToast(outcome.blockedReason!);
       return;
     }
 
     HapticFeedback.heavyImpact();
     unawaited(_sfx.playShot(_engine.localPlayer.weaponId));
+    if (!wasReloading && _engine.isReloading) {
+      unawaited(_sfx.playReload());
+    }
     setState(() {
       _muzzleFlash = 1.0;
       _recoilOffset = _engine.localPlayer.weapon.recoilKick;
@@ -291,6 +305,27 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  void _startAutoFire() {
+    _fire();
+    _autoFireTimer?.cancel();
+    final intervalMs = _engine.localPlayer.weapon.fireIntervalMs;
+    _autoFireTimer = Timer.periodic(
+      Duration(milliseconds: math.max(85, intervalMs)),
+      (_) {
+        if (!mounted || _engine.status != MatchStatus.active) {
+          _stopAutoFire();
+          return;
+        }
+        _fire();
+      },
+    );
+  }
+
+  void _stopAutoFire() {
+    _autoFireTimer?.cancel();
+    _autoFireTimer = null;
+  }
+
   void _onHorizontalAimDrag(DragUpdateDetails d) {
     setState(() {
       _manualHeading = (_manualHeading + d.delta.dx * 0.45 + 360) % 360;
@@ -300,6 +335,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
   @override
   void dispose() {
+    _stopAutoFire();
     _gameLoop?.cancel();
     _posSub?.cancel();
     _compassSub?.cancel();
@@ -811,7 +847,9 @@ class _MatchScreenState extends State<MatchScreen> {
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: _fire,
+                        onTapDown: (_) => _startAutoFire(),
+                        onTapUp: (_) => _stopAutoFire(),
+                        onTapCancel: _stopAutoFire,
                         child: Container(
                           width: 84,
                           height: 54,
