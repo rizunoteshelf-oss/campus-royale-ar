@@ -57,6 +57,8 @@ class _MatchScreenState extends State<MatchScreen> {
   double _statusToastTimer = 0.0;
   DateTime _lastShotAt = DateTime.fromMillisecondsSinceEpoch(0);
   double _manualHeading = 0.0;
+  int _mapRefreshCounter = 0;
+  final ValueNotifier<int> _mapTick = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -95,6 +97,7 @@ class _MatchScreenState extends State<MatchScreen> {
         rear,
         ResolutionPreset.medium,
         enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.yuv420,
       );
       await ctrl.initialize();
       if (!mounted) {
@@ -104,7 +107,7 @@ class _MatchScreenState extends State<MatchScreen> {
       final sensorDeg = rear.sensorOrientation;
       unawaited(
         ctrl.startImageStream((image) {
-          if (!_detector.isReady || _mapExpanded) return;
+          if (_mapExpanded || !_detector.shouldAcceptFrame()) return;
           unawaited(
             _detector
                 .processFrame(image, sensorOrientationDeg: sensorDeg)
@@ -210,6 +213,12 @@ class _MatchScreenState extends State<MatchScreen> {
           _isHoldingRevive = false;
         }
       }
+      _mapRefreshCounter += 1;
+      if (_mapRefreshCounter >= 10) {
+        // Refresh mini-map/full-map at 2 Hz instead of 20 Hz.
+        _mapRefreshCounter = 0;
+        _mapTick.value += 1;
+      }
       setState(() {
         _muzzleFlash = math.max(0.0, _muzzleFlash - dt * 11.0);
         _recoilOffset = math.max(0.0, _recoilOffset - dt * 7.0);
@@ -295,6 +304,7 @@ class _MatchScreenState extends State<MatchScreen> {
     _cameraCtrl?.dispose();
     _detector.dispose();
     unawaited(_sfx.dispose());
+    _mapTick.dispose();
     _transport?.dispose();
     super.dispose();
   }
@@ -331,7 +341,12 @@ class _MatchScreenState extends State<MatchScreen> {
         children: [
           // 1. Background layer: either AR Camera Preview or full Tactical Map.
           if (_mapExpanded)
-            TacticalMapView(engine: _engine, isMiniMap: false)
+            ValueListenableBuilder<int>(
+              valueListenable: _mapTick,
+              builder: (_, _, _) => RepaintBoundary(
+                child: TacticalMapView(engine: _engine, isMiniMap: false),
+              ),
+            )
           else
             GestureDetector(
               onHorizontalDragUpdate: _onHorizontalAimDrag,
@@ -341,7 +356,9 @@ class _MatchScreenState extends State<MatchScreen> {
                   fit: StackFit.expand,
                   children: [
                     if (_cameraReady && _cameraCtrl != null)
-                      CameraPreview(_cameraCtrl!)
+                      RepaintBoundary(
+                        child: CameraPreview(_cameraCtrl!),
+                      )
                     else
                       Container(
                         decoration: const BoxDecoration(
@@ -421,21 +438,35 @@ class _MatchScreenState extends State<MatchScreen> {
                         color: const Color(0xFF3B82F6),
                       ),
                       const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _gpsLocked ? Colors.greenAccent : Colors.amber,
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _detector.toggleEnabled();
+                            if (!_detector.isEnabled) {
+                              _detectedPersons = const [];
+                            }
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: !_detector.isEnabled
+                                  ? Colors.white38
+                                  : _gpsLocked
+                                      ? Colors.greenAccent
+                                      : Colors.amber,
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          '${widget.roomCode} • ${_detector.statusLabel}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
+                          child: Text(
+                            '${widget.roomCode} • ${_detector.statusLabel}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                       ),
@@ -548,10 +579,15 @@ class _MatchScreenState extends State<MatchScreen> {
                     border: Border.all(color: Colors.white38, width: 1.5),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: TacticalMapView(
-                    engine: _engine,
-                    isMiniMap: true,
-                    onTap: () => setState(() => _mapExpanded = true),
+                  child: RepaintBoundary(
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _mapTick,
+                      builder: (_, _, _) => TacticalMapView(
+                        engine: _engine,
+                        isMiniMap: true,
+                        onTap: () => setState(() => _mapExpanded = true),
+                      ),
+                    ),
                   ),
                 ),
               ),
