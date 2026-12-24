@@ -1,0 +1,25 @@
+# Flutter / Dart build artifacts
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/android/.gradle/
+app/android/local.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+
+# Secrets & env
+*.env
+*.jks
+*.keystore
+key.properties
+google-services.json
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.iml

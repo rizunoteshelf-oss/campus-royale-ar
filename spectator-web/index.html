@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Campus Royale — Live Referee & Spectator Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #070b12; color: #f1f5f9; height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 18px; background: #0f172a; border-bottom: 1px solid #1e293b; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    header h1 { font-size: 16px; letter-spacing: 1px; color: #38bdf8; }
+    header input { background: #020617; border: 1px solid #334155; color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+    header button { background: #0ea5e9; color: #020617; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; font-size: 12px; }
+    main { flex: 1; display: grid; grid-template-columns: 1fr 310px; min-height: 0; }
+    #map { width: 100%; height: 100%; }
+    .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.88) contrast(1.08) saturate(0.75); }
+    aside { background: #0b1120; border-left: 1px solid #1e293b; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 10px 12px; }
+    .card h2 { font-size: 11px; color: #94a3b8; letter-spacing: 1.2px; margin-bottom: 8px; }
+    .player-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; border-bottom: 1px solid #1f2937; }
+    .feed-item { font-size: 11px; padding: 4px 6px; margin-bottom: 4px; background: #020617; border-left: 3px solid #facc15; border-radius: 4px; }
+    .badge { font-size: 11px; padding: 3px 8px; border-radius: 99px; background: #1e293b; color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CAMPUS ROYALE • LIVE REFEREE</h1>
+    <input id="dbUrl" size="38" placeholder="Firebase RTDB URL (leave blank for Demo)" />
+    <input id="roomCode" size="8" value="CR01" placeholder="ROOM" />
+    <button id="connectBtn">WATCH LIVE</button>
+    <span id="statusBadge" class="badge">DEMO MODE</span>
+  </header>
+  <main>
+    <div id="map"></div>
+    <aside>
+      <div class="card">
+        <h2>BLUE ZONE</h2>
+        <div id="zoneInfo" style="font-size:12px;">Phase 1 • 240m radius</div>
+      </div>
+      <div class="card">
+        <h2>SQUADS & PLAYERS</h2>
+        <div id="playerList"></div>
+      </div>
+      <div class="card">
+        <h2>KILL FEED</h2>
+        <div id="killFeed"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map('map').setView([22.5726, 88.3639], 16);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map);
+
+    const layer = L.layerGroup().addTo(map);
+    let pollTimer = null;
+
+    function renderSnapshot(snap) {
+      layer.clearLayers();
+      if (!snap || !snap.zone) return;
+
+      const z = snap.zone;
+      L.circle([z.center.lat, z.center.lng], {
+        radius: Math.max(1, z.currentRadiusM),
+        color: '#3b82f6', weight: 3, fillOpacity: 0.08
+      }).addTo(layer);
+      L.circle([z.nextCenter.lat, z.nextCenter.lng], {
+        radius: Math.max(1, z.nextRadiusM),
+        color: '#ffffff', weight: 2, dashArray: '6,6', fillOpacity: 0
+      }).addTo(layer);
+
+      document.getElementById('zoneInfo').textContent =
+        `Phase ${z.phase} • ${Math.round(z.currentRadiusM)}m • ${z.isShrinking ? 'SHRINKING' : 'WAITING'}`;
+
+      (snap.exclusions || []).forEach(ex => {
+        L.polygon(ex.points.map(p => [p.lat, p.lng]), {
+          color: '#ef4444', fillOpacity: 0.25, weight: 2
+        }).bindTooltip(ex.label).addTo(layer);
+      });
+
+      (snap.loot || []).filter(l => !l.claimed).forEach(l => {
+        const isAir = l.type === 'airdrop';
+        L.circleMarker([l.lat, l.lng], {
+          radius: isAir ? 8 : 5,
+          color: isAir ? '#facc15' : '#10b981',
+          fillColor: isAir ? '#dc2626' : '#10b981',
+          fillOpacity: 0.9
+        }).bindTooltip(l.type.toUpperCase()).addTo(layer);
+      });
+
+      const players = Object.values(snap.players || {});
+      const pList = document.getElementById('playerList');
+      pList.innerHTML = '';
+      players.forEach(p => {
+        const color = p.status === 'eliminated' ? '#475569'
+          : p.status === 'knocked' ? '#f59e0b'
+          : p.teamId === 'alpha' ? '#38bdf8' : '#ef4444';
+        if (p.status !== 'eliminated') {
+          L.circleMarker([p.lat, p.lng], {
+            radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 0.95
+          }).bindTooltip(`${p.name} (${p.hp} HP)`).addTo(layer);
+        }
+        const row = document.createElement('div');
+        row.className = 'player-row';
+        row.innerHTML = `<span style="color:${color};font-weight:700">${p.name}</span><span>${p.hp} HP • ${p.kills}K</span>`;
+        pList.appendChild(row);
+      });
+
+      const feed = document.getElementById('killFeed');
+      feed.innerHTML = (snap.killFeed || [])
+        .map(k => `<div class="feed-item">${k.message}</div>`).join('');
+    }
+
+    // Live animated local demo so the dashboard looks awesome immediately at $0!
+    let demoTick = 0;
+    function runDemo() {
+      const c = { lat: 22.5726, lng: 88.3639 };
+      const r = Math.max(45, 220 - (demoTick % 160));
+      demoTick += 2;
+      renderSnapshot({
+        zone: { phase: 1, center: c, currentRadiusM: r, nextCenter: { lat: 22.5729, lng: 88.3642 }, nextRadiusM: 95, isShrinking: true },
+        loot: [{ type: 'airdrop', lat: 22.5729, lng: 88.3641, claimed: false }, { type: 'medkit', lat: 22.5723, lng: 88.3636, claimed: false }],
+        players: {
+          a: { name: 'Rizwan', teamId: 'alpha', status: 'alive', hp: 100, kills: 2, lat: c.lat + Math.sin(demoTick/20)*0.0005, lng: c.lng + Math.cos(demoTick/20)*0.0005 },
+          b: { name: 'Kabir', teamId: 'alpha', status: 'alive', hp: 82, kills: 1, lat: c.lat + 0.0003, lng: c.lng - 0.0004 },
+          c: { name: 'Viper_AI', teamId: 'bravo', status: 'knocked', hp: 0, kills: 0, lat: c.lat - 0.0004, lng: c.lng + 0.0006 },
+          d: { name: 'Ghost_AI', teamId: 'delta', status: 'alive', hp: 65, kills: 1, lat: c.lat + 0.0007, lng: c.lng - 0.0002 }
+        },
+        killFeed: [
+          { message: 'Rizwan KNOCKED Viper_AI (HEADSHOT)' },
+          { message: 'AIRDROP crate landed inside the safe zone!' }
+        ]
+      });
+    }
+
+    async function pollFirebase(baseUrl, room) {
+      try {
+        const res = await fetch(`${baseUrl.replace(/\/$/, '')}/matches/${room.toUpperCase()}.json`);
+        const snap = await res.json();
+        if (snap) {
+          document.getElementById('statusBadge').textContent = `LIVE • ${room.toUpperCase()}`;
+          renderSnapshot(snap);
+        }
+      } catch (e) {
+        document.getElementById('statusBadge').textContent = 'RETRYING...';
+      }
+    }
+
+    document.getElementById('connectBtn').addEventListener('click', () => {
+      if (pollTimer) clearInterval(pollTimer);
+      const url = document.getElementById('dbUrl').value.trim();
+      const room = document.getElementById('roomCode').value.trim() || 'CR01';
+      if (!url) {
+        document.getElementById('statusBadge').textContent = 'DEMO MODE';
+        runDemo();
+        pollTimer = setInterval(runDemo, 1500);
+      } else {
+        pollFirebase(url, room);
+        pollTimer = setInterval(() => pollFirebase(url, room), 1500);
+      }
+    });
+
+    runDemo();
+    pollTimer = setInterval(runDemo, 1500);
+  </script>
+</body>
+</html>
