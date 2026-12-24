@@ -58,6 +58,7 @@ class _MatchScreenState extends State<MatchScreen> {
   DateTime _lastShotAt = DateTime.fromMillisecondsSinceEpoch(0);
   double _manualHeading = 0.0;
   int _mapRefreshCounter = 0;
+  double _swayPhase = 0.0;
   final ValueNotifier<int> _mapTick = ValueNotifier<int>(0);
 
   @override
@@ -220,6 +221,7 @@ class _MatchScreenState extends State<MatchScreen> {
         _mapTick.value += 1;
       }
       setState(() {
+        _swayPhase += dt * 1.4;
         _muzzleFlash = math.max(0.0, _muzzleFlash - dt * 11.0);
         _recoilOffset = math.max(0.0, _recoilOffset - dt * 7.0);
         _hitMarker = math.max(0.0, _hitMarker - dt * 3.5);
@@ -387,13 +389,12 @@ class _MatchScreenState extends State<MatchScreen> {
                       CustomPaint(
                         painter: PersonBoxesPainter(boxes: _detectedPersons),
                       ),
-                    // Weapon 2.5D viewmodel + muzzle flash.
-                    CustomPaint(
-                      painter: WeaponViewmodelPainter(
-                        weapon: self.weapon,
-                        muzzleFlashAlpha: _muzzleFlash,
-                        recoilOffset: _recoilOffset,
-                      ),
+                    // Photorealistic FPS weapon viewmodel + sway + muzzle flash + brass shell.
+                    RealisticWeaponOverlay(
+                      weapon: self.weapon,
+                      muzzleFlashAlpha: _muzzleFlash,
+                      recoilOffset: _recoilOffset,
+                      swayPhase: _swayPhase,
                     ),
                     // Crosshair reticle + hit marker + damage arc.
                     CustomPaint(

@@ -68,6 +68,163 @@ class PersonBoxesPainter extends CustomPainter {
       oldDelegate.boxes != boxes;
 }
 
+/// Renders photorealistic transparent FPS weapon PNGs with subtle breathing sway,
+/// dynamic recoil kickback, volumetric muzzle flash bloom, and brass shell sparks.
+class RealisticWeaponOverlay extends StatelessWidget {
+  const RealisticWeaponOverlay({
+    super.key,
+    required this.weapon,
+    required this.muzzleFlashAlpha,
+    required this.recoilOffset,
+    required this.swayPhase,
+  });
+
+  final WeaponSpec weapon;
+  final double muzzleFlashAlpha;
+  final double recoilOffset;
+  final double swayPhase;
+
+  String get _assetPath => switch (weapon.id) {
+        'ump_smg' => 'assets/weapons/ump_smg.png',
+        'kar_dmr' => 'assets/weapons/kar_dmr.png',
+        'sg_pump' => 'assets/weapons/sg_pump.png',
+        _ => 'assets/weapons/m4_ar.png',
+      };
+
+  // Muzzle tip relative to the weapon image container (0..1).
+  Offset get _muzzleTip => switch (weapon.id) {
+        'ump_smg' => const Offset(0.18, 0.28),
+        'kar_dmr' => const Offset(0.06, 0.26),
+        'sg_pump' => const Offset(0.12, 0.30),
+        _ => const Offset(0.07, 0.28),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final swayX = math.sin(swayPhase) * 5.0;
+    final swayY = math.cos(swayPhase * 2.0) * 3.0;
+    final kickX = recoilOffset * 12.0;
+    final kickY = recoilOffset * 26.0;
+    final rot = recoilOffset * 0.055;
+
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth * (weapon.id == 'ump_smg' ? 0.80 : 0.94);
+          final h = w * 0.56;
+          final left = constraints.maxWidth - w * 0.86 + swayX + kickX;
+          // Sit cleanly above the bottom tactical HUD bar (zero overlap!).
+          final bottom = 152.0 - swayY - kickY;
+
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: left,
+                bottom: bottom,
+                width: w,
+                height: h,
+                child: Transform.rotate(
+                  angle: rot,
+                  alignment: Alignment.bottomRight,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Volumetric muzzle flash bloom right at the barrel tip.
+                      if (muzzleFlashAlpha > 0.03)
+                        Positioned(
+                          left: w * _muzzleTip.dx - 55,
+                          top: h * _muzzleTip.dy - 55,
+                          child: CustomPaint(
+                            size: const Size(110, 110),
+                            painter: _MuzzleFlashPainter(alpha: muzzleFlashAlpha),
+                          ),
+                        ),
+                      // Subtle brass shell ejection spark near receiver.
+                      if (muzzleFlashAlpha > 0.15)
+                        Positioned(
+                          left: w * 0.55 + (1.0 - muzzleFlashAlpha) * 48,
+                          top: h * 0.38 - math.sin(muzzleFlashAlpha * math.pi) * 26,
+                          child: Transform.rotate(
+                            angle: (1.0 - muzzleFlashAlpha) * 3.5,
+                            child: Container(
+                              width: 11,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFBBF24)
+                                    .withValues(alpha: muzzleFlashAlpha),
+                                borderRadius: BorderRadius.circular(2),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x88F59E0B),
+                                    blurRadius: 6,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      // Soft warm flash illumination tint on gun when firing.
+                      Image.asset(
+                        _assetPath,
+                        width: w,
+                        height: h,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.bottomRight,
+                        color: muzzleFlashAlpha > 0.05
+                            ? Color(0xFFFFD166).withValues(alpha: muzzleFlashAlpha * 0.22)
+                            : null,
+                        colorBlendMode: BlendMode.srcATop,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _MuzzleFlashPainter extends CustomPainter {
+  const _MuzzleFlashPainter({required this.alpha});
+
+  final double alpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    // Outer fiery bloom.
+    final outer = Paint()
+      ..color = const Color(0xFFFF7B00).withValues(alpha: alpha * 0.72)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22);
+    canvas.drawCircle(c, 36 * (0.7 + alpha * 0.4), outer);
+
+    // Jagged plasma star burst.
+    final star = Path();
+    for (var i = 0; i < 12; i++) {
+      final angle = i * math.pi / 6;
+      final r = i.isEven ? 48.0 * alpha : 15.0 * alpha;
+      final x = c.dx + math.cos(angle) * r;
+      final y = c.dy + math.sin(angle) * r;
+      if (i == 0) {
+        star.moveTo(x, y);
+      } else {
+        star.lineTo(x, y);
+      }
+    }
+    star.close();
+    canvas.drawPath(star, Paint()..color = const Color(0xFFFFE599).withValues(alpha: alpha));
+    canvas.drawCircle(c, 12 * alpha, Paint()..color = Colors.white.withValues(alpha: alpha));
+  }
+
+  @override
+  bool shouldRepaint(covariant _MuzzleFlashPainter oldDelegate) =>
+      oldDelegate.alpha != alpha;
+}
+
 /// Draws a sleek 2.5D tactical weapon silhouette + dynamic muzzle flash.
 class WeaponViewmodelPainter extends CustomPainter {
   const WeaponViewmodelPainter({
